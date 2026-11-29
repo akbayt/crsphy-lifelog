@@ -2,71 +2,39 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'src/collectors.dart';
 import 'src/config.dart';
-import 'src/device_identity.dart';
-import 'src/drive_auth.dart';
-import 'src/drive_remote.dart';
-import 'src/drive_sync.dart';
-import 'src/event_store.dart';
+import 'src/core.dart';
 import 'src/narration.dart';
 import 'src/platform_bridge.dart';
+import 'src/rust/api/lifelog.dart' as rust;
+import 'src/rust/frb_generated.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await RustLib.init();
   final appDir = await getApplicationSupportDirectory();
-  final dataRoot = Directory(p.join(appDir.path, 'data'));
-  await dataRoot.create(recursive: true);
-  final device = await DeviceIdentity.load(appDir);
-  final store = EventStore(dataRoot, device);
-  final auth = DriveAuth(appDir);
-  await auth.restore();
-  final collectors = Collectors(store, appDir);
-  await collectors.start();
-  runApp(
-    LifelogApp(
-      services: Services(appDir, dataRoot, device, store, auth, collectors),
-    ),
+  final device = await rust.init(
+    appDir: appDir.path,
+    platform: Platform.operatingSystem,
+    appVersion: Config.appVersion,
+    googleClientId: Config.googleClientId,
+    googleClientSecret: Config.googleClientSecret,
+    driveRootFolderId: Config.driveRootFolderId,
   );
-}
-
-class Services {
-  Services(
-    this.appDir,
-    this.dataRoot,
-    this.device,
-    this.store,
-    this.auth,
-    this.collectors,
-  ) : narration = Narration(store);
-
-  final Directory appDir;
-  final Directory dataRoot;
-  final DeviceIdentity device;
-  final EventStore store;
-  final DriveAuth auth;
-  final Collectors collectors;
-  final Narration narration;
-
-  DriveSync? sync() {
-    final api = auth.api;
-    if (api == null) return null;
-    return DriveSync(
-      dataRoot: dataRoot,
-      stateFile: File(p.join(appDir.path, 'sync_state.json')),
-      remote: DriveRemote(api),
-      rootFolderId: Config.driveRootFolderId,
-    );
-  }
+  final collectors = Collectors(appDir);
+  await collectors.start();
+  runApp(LifelogApp(device: device, collectors: collectors));
 }
 
 class LifelogApp extends StatelessWidget {
-  const LifelogApp({super.key, required this.services});
+  const LifelogApp({super.key, required this.device, required this.collectors});
 
-  final Services services;
+  final rust.DeviceInfo device;
+  final Collectors collectors;
 
   @override
   Widget build(BuildContext context) {
@@ -77,38 +45,41 @@ class LifelogApp extends StatelessWidget {
         colorSchemeSeed: const Color(0xFF0A6B6B),
         brightness: Brightness.dark,
       ),
-      home: HomePage(services: services),
+      home: HomePage(device: device, collectors: collectors),
     );
   }
 }
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.services});
+  const HomePage({super.key, required this.device, required this.collectors});
 
-  final Services services;
+  final rust.DeviceInfo device;
+  final Collectors collectors;
 
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
-  Services get s => widget.services;
+  final _narration = Narration();
   final _note = TextEditingController();
+  late rust.DeviceInfo _device = widget.device;
   Timer? _syncTimer;
   bool _syncing = false;
+  bool _signingIn = false;
+  bool _signedIn = false;
   String _syncStatus = 'Not synced yet';
   int _pending = 0;
   bool _usageAccess = true;
   bool _launchAtLogin = false;
-  int _entriesToday = 0;
+  int _entries = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _refresh();
     _syncTimer = Timer.periodic(const Duration(minutes: 10), (_) => _sync());
-    _sync();
+    _refresh().then((_) => _sync());
   }
 
   @override
@@ -122,15 +93,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      s.store.record('device', 'app_resumed');
-      if (Platform.isAndroid) s.collectors.pullScreenEvents();
-      _refresh();
-      _sync();
+      Core.record('device', 'app_resumed');
+      if (Platform.isAndroid) widget.collectors.pullScreenEvents();
+      _refresh().then((_) => _sync());
     }
   }
 
   Future<void> _refresh() async {
-    final pending = await s.sync()?.pending() ?? [];
+    final signedIn = await rust.signedIn();
+    final pending = await rust.pendingCount();
     final usage = Platform.isAndroid
         ? await PlatformBridge.hasUsageAccess()
         : true;
@@ -139,18 +110,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         : false;
     if (!mounted) return;
     setState(() {
-      _pending = pending.length;
+      _signedIn = signedIn;
+      _pending = pending;
       _usageAccess = usage;
       _launchAtLogin = login;
     });
   }
 
   Future<void> _sync() async {
-    final sync = s.sync();
-    if (sync == null || _syncing) return;
+    if (!_signedIn || _syncing) return;
     setState(() => _syncing = true);
     try {
-      final n = await sync.run();
+      final n = await rust.syncNow();
       final now = DateTime.now();
       final time =
           '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
@@ -160,26 +131,30 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     if (!mounted) return;
     setState(() => _syncing = false);
-    _refresh();
+    await _refresh();
   }
 
   Future<void> _signIn() async {
+    setState(() => _signingIn = true);
     try {
-      await s.auth.signIn();
+      final url = await rust.signInStart();
+      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      await rust.signInFinish();
+      await _refresh();
       await _sync();
     } catch (e) {
       _show('Sign-in failed: $e');
     }
-    setState(() {});
+    if (mounted) setState(() => _signingIn = false);
   }
 
   Future<void> _toggleNarration() async {
-    if (s.narration.recording) {
-      await s.narration.stop();
-      _entriesToday++;
+    if (_narration.recording) {
+      await _narration.stop();
+      _entries++;
       _show('Narration saved');
       _sync();
-    } else if (!await s.narration.start()) {
+    } else if (!await _narration.start()) {
       _show('Allow the microphone to record a narration');
     }
     setState(() {});
@@ -188,16 +163,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _saveNote() async {
     final text = _note.text.trim();
     if (text.isEmpty) return;
-    await s.store.record('note', 'text', value: text);
+    await Core.record('note', 'text', value: text);
     _note.clear();
-    _entriesToday++;
+    _entries++;
     _show('Note saved');
     setState(() {});
     _sync();
   }
 
   Future<void> _renameDevice() async {
-    final controller = TextEditingController(text: s.device.name);
+    final controller = TextEditingController(text: _device.name);
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
@@ -216,9 +191,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
     if (name == null || name.isEmpty) return;
-    s.device.name = name;
-    await s.device.save(s.appDir);
-    setState(() {});
+    await rust.setDeviceName(name: name);
+    final device = await rust.device();
+    setState(() => _device = device);
   }
 
   void _show(String message) {
@@ -227,9 +202,33 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Widget? _driveAction() {
+    if (!Config.hasGoogleClient) return null;
+    if (_signingIn) {
+      return const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    }
+    if (!_signedIn) {
+      return FilledButton(onPressed: _signIn, child: const Text('Sign in'));
+    }
+    return IconButton(
+      icon: _syncing
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.sync),
+      onPressed: _syncing ? null : _sync,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final recording = s.narration.recording;
+    final recording = _narration.recording;
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: const Text('Lifelog')),
@@ -244,9 +243,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   'Needed to record the active time of the phone.',
                 ),
                 trailing: FilledButton(
-                  onPressed: () async {
-                    await PlatformBridge.openUsageAccessSettings();
-                  },
+                  onPressed: PlatformBridge.openUsageAccessSettings,
                   child: const Text('Open settings'),
                 ),
               ),
@@ -293,10 +290,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ),
             onSubmitted: (_) => _saveNote(),
           ),
-          if (_entriesToday > 0)
+          if (_entries > 0)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text('$_entriesToday entries since the app started'),
+              child: Text('$_entries entries since the app started'),
             ),
           const SizedBox(height: 24),
           Card(
@@ -304,7 +301,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               children: [
                 ListTile(
                   title: const Text('Device'),
-                  subtitle: Text('${s.device.name}\n${s.device.id}'),
+                  subtitle: Text('${_device.name}\n${_device.id}'),
                   isThreeLine: true,
                   trailing: IconButton(
                     icon: const Icon(Icons.edit),
@@ -316,30 +313,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   subtitle: Text(
                     !Config.hasGoogleClient
                         ? 'No Google client in this build'
-                        : s.auth.signedIn
+                        : _signedIn
                         ? '$_syncStatus\n$_pending files waiting'
                         : 'Not signed in',
                   ),
-                  isThreeLine: s.auth.signedIn,
-                  trailing: !Config.hasGoogleClient
-                      ? null
-                      : s.auth.signedIn
-                      ? IconButton(
-                          icon: _syncing
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.sync),
-                          onPressed: _syncing ? null : _sync,
-                        )
-                      : FilledButton(
-                          onPressed: _signIn,
-                          child: const Text('Sign in'),
-                        ),
+                  isThreeLine: _signedIn,
+                  trailing: _driveAction(),
                 ),
                 if (Platform.isMacOS)
                   SwitchListTile(
@@ -347,7 +326,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     value: _launchAtLogin,
                     onChanged: (v) async {
                       await PlatformBridge.setLaunchAtLogin(v);
-                      _refresh();
+                      await _refresh();
                     },
                   ),
                 ListTile(

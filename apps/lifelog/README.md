@@ -1,7 +1,23 @@
 # Lifelog app
 
-One Flutter app for Android and macOS. It records device telemetry and your own reports, and
-uploads them to the `crsphy-lifelog` folder in Google Drive.
+One app for Android and macOS. It records device telemetry and your own reports, and uploads
+them to the `crsphy-lifelog` folder in Google Drive.
+
+## Structure
+
+| Part | Language | Job |
+|---|---|---|
+| `core/` at the repository root | Rust | Event format, local store, Google sign-in, Drive upload. The pipeline uses the same crate. |
+| `rust/` | Rust | The functions that the app calls, in `src/api/lifelog.rs`. |
+| `lib/` | Dart, Flutter | The interface, and the sampling timers. Calls Rust through flutter_rust_bridge. |
+| `android/`, `macos/` | Kotlin, Swift | Operating system values: Android usage events, macOS idle time and system events. |
+| `rust_builder/` | | Generated. Builds `rust/` into the app with cargokit. |
+
+After a change to `rust/src/api/`, generate the Dart bindings again:
+
+```bash
+flutter_rust_bridge_codegen generate
+```
 
 ## What it records
 

@@ -224,10 +224,16 @@ the model changes, it runs again on the old data.
 
 ### 5.7 The app
 
-One Flutter app runs on the Android phone and on both Macs (`apps/lifelog`). It has one
-interface for narration and notes on all devices, and small native parts for the telemetry of
-each platform. It signs in to Google in the browser and uploads directly to Drive. CI builds it
-on each push to `main`. Details: `apps/lifelog/README.md`.
+One app runs on the Android phone and on both Macs (`apps/lifelog`).
+
+- **Rust core** (`core/`): the event format, the local store, the Google sign-in, and the upload
+  to Drive. The pipeline on the model computer uses the same crate, so the apps and the pipeline
+  read and write exactly the same data.
+- **Flutter interface:** one interface for narration and notes on all devices. It calls the core
+  through flutter_rust_bridge.
+- **Small native parts** in Kotlin and Swift for the telemetry of each platform.
+
+CI builds the app on each push to `main`. Details: `apps/lifelog/README.md`.
 
 ## 6. Sources and derived parameters
 

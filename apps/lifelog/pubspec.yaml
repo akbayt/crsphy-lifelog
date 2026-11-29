@@ -11,16 +11,14 @@ dependencies:
   connectivity_plus: ^7.3.1
   flutter:
     sdk: flutter
-  googleapis: ^19.0.0
-  googleapis_auth: ^2.3.7
-  http: ^1.6.0
+  flutter_rust_bridge: 2.13.0
+  lifelog_bridge:
+    path: rust_builder
   material_ui: ^1.11.1
   path: ^1.9.1
   path_provider: ^2.1.6
   record: ^7.2.0
   url_launcher: ^6.3.3
-  uuid: ^4.6.0
-
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -6,15 +6,14 @@ import 'package:battery_plus/battery_plus.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:path/path.dart' as p;
 
-import 'event_store.dart';
+import 'core.dart';
 import 'platform_bridge.dart';
 
 /// Records device telemetry while the app runs: active time, battery, and
 /// network. Source "device" in the event format.
 class Collectors {
-  Collectors(this.store, this.appDir);
+  Collectors(this.appDir);
 
-  final EventStore store;
   final Directory appDir;
   final _battery = Battery();
   final _connectivity = Connectivity();
@@ -24,7 +23,7 @@ class Collectors {
   static const _source = 'device';
 
   Future<void> start() async {
-    await store.record(_source, 'app_start');
+    await Core.record(_source, 'app_start');
     await _sampleBattery();
     await _sampleNetwork();
     _timers.add(
@@ -44,7 +43,7 @@ class Collectors {
       );
       _subscriptions.add(
         PlatformBridge.systemEvents().listen((e) {
-          store.record(
+          Core.record(
             _source,
             e['type'] as String,
             start: DateTime.fromMillisecondsSinceEpoch(e['t'] as int),
@@ -71,13 +70,13 @@ class Collectors {
 
   Future<void> _sampleBattery() async {
     try {
-      await store.record(
+      await Core.record(
         _source,
         'battery_level',
         value: await _battery.batteryLevel,
         unit: '%',
       );
-      await store.record(
+      await Core.record(
         _source,
         'battery_state',
         value: (await _battery.batteryState).name,
@@ -90,7 +89,7 @@ class Collectors {
   Future<void> _sampleNetwork() async =>
       _recordNetwork(await _connectivity.checkConnectivity());
 
-  Future<void> _recordNetwork(List<ConnectivityResult> result) => store.record(
+  Future<void> _recordNetwork(List<ConnectivityResult> result) => Core.record(
     _source,
     'network',
     value: result.map((r) => r.name).join(','),
@@ -98,7 +97,7 @@ class Collectors {
 
   Future<void> _sampleIdle() async {
     final idle = await PlatformBridge.idleSeconds();
-    await store.record(_source, 'idle_seconds', value: idle.round(), unit: 's');
+    await Core.record(_source, 'idle_seconds', value: idle.round(), unit: 's');
   }
 
   File get _stateFile => File(p.join(appDir.path, 'collector_state.json'));
@@ -115,7 +114,7 @@ class Collectors {
         (state['screen_events_until'] as int?) ??
         now - const Duration(days: 7).inMilliseconds;
     for (final e in await PlatformBridge.screenEvents(from + 1, now)) {
-      await store.record(
+      await Core.record(
         _source,
         e['type'] as String,
         start: DateTime.fromMillisecondsSinceEpoch(e['t'] as int),
