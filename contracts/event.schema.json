@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/akbayt/crsphy-lifelog/contracts/event.schema.json",
+  "title": "Lifelog event",
+  "description": "One line of raw/<device ID>/<source>/<UTC date>/events.jsonl.",
+  "type": "object",
+  "required": ["id", "start", "tz", "utc_offset_min", "device_id", "device_name", "platform", "app_version", "source", "signal"],
+  "properties": {
+    "id": {"type": "string", "description": "UUID of the event."},
+    "start": {"type": "string", "format": "date-time", "description": "UTC time."},
+    "end": {"type": "string", "format": "date-time", "description": "UTC time, for events with a duration."},
+    "tz": {"type": "string", "description": "Local time zone name at the event."},
+    "utc_offset_min": {"type": "integer", "description": "Local offset from UTC in minutes."},
+    "device_id": {"type": "string", "description": "UUID created at the first start of the app."},
+    "device_name": {"type": "string"},
+    "platform": {"type": "string", "enum": ["android", "macos"]},
+    "app_version": {"type": "string"},
+    "source": {"type": "string", "description": "For example device, narration, note."},
+    "signal": {"type": "string", "description": "For example battery_level, idle_seconds, screen_on, audio, text."},
+    "value": {"type": ["number", "string", "boolean", "null"]},
+    "unit": {"type": "string"},
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    "file": {"type": "string", "description": "Path of an attached file, relative to the data root."},
+    "data": {"type": "object"}
+  },
+  "additionalProperties": false
+}

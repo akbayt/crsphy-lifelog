@@ -222,6 +222,13 @@ For each AI result, the system records the model and the prompt. A change of the
 change the scores. Without this record, a change of the model looks like a change in me. When
 the model changes, it runs again on the old data.
 
+### 5.7 The app
+
+One Flutter app runs on the Android phone and on both Macs (`apps/lifelog`). It has one
+interface for narration and notes on all devices, and small native parts for the telemetry of
+each platform. It signs in to Google in the browser and uploads directly to Drive. CI builds it
+on each push to `main`. Details: `apps/lifelog/README.md`.
+
 ## 6. Sources and derived parameters
 
 Phase marks: **1** initial version, **2** next, **3** end state.
