@@ -30,11 +30,12 @@ class DriveSync {
   final String rootFolderId;
 
   Future<Map<String, dynamic>> _loadState() async {
-    if (!await stateFile.exists())
+    if (!await stateFile.exists()) {
       return <String, dynamic>{
         'folders': <String, dynamic>{},
         'files': <String, dynamic>{},
       };
+    }
     return jsonDecode(await stateFile.readAsString()) as Map<String, dynamic>;
   }
 
