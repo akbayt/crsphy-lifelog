@@ -53,8 +53,8 @@ The expectation is a quicker, practical result for one person, at a fraction of 
    velocity, calculate the velocity one time as a component, and store it.
 5. **The pipeline is open.** The raw data stays available. Thus the agent can add a new
    operation, or correct an operation and run it again, at any time.
-6. **Local models first.** Local models process the raw data. A remote large model gets only
-   data without personal details.
+6. **Local models first.** Local models do the routine processing of the raw data: transcripts,
+   photos, narration. A remote large model does the research.
 7. **A pattern is a hypothesis until a test confirms it.** A large model writes a convincing
    explanation also when the evidence is weak. The agent is the researcher. My data and small
    experiments are the judge.
@@ -86,7 +86,7 @@ repository can be used with any model.
 
 ### 4.2 What is not in the repository
 
-- Raw data, audio, photos, and derived data. They are in encrypted storage, see sections 5.2 and 5.3.
+- Raw data, audio, photos, and derived data. They are in Google Drive, see sections 5.2 and 5.3.
 
 Thus the repository can become public later without a data leak.
 
@@ -98,13 +98,13 @@ Thus the repository can become public later without a data leak.
 - A **processing record** shows which raw files each component completed. Thus the processing
   continues where it stopped, and it does no work two times.
 
-### 4.4 The limit for a cloud agent
+### 4.4 The agent reads derived data
 
-A cloud model sees all that the agent reads. Thus:
-
-- The cloud agent reads only derived data, through one query tool.
-- Only local models read raw data.
-- Local models remove personal details before data goes to a remote model.
+- The research agent reads derived data through one query tool (principle 4).
+- When the agent needs a value that does not exist, it adds a component. It does not calculate
+  the value from raw files inside the conversation.
+- The agent also gathers data. Where a platform has no API, the agent exports the data in the
+  browser and saves it to `imports/`.
 
 ## 5. The pipeline
 
@@ -130,32 +130,30 @@ The storage and the computer that runs the models are separate. Thus each device
 data, and the model computer can change.
 
 ```
-phone ──┐
-laptop 1 ┼─► encrypt ─► Google Drive (5 TB) ◄─► model computer
-laptop 2 ┘   on device   raw/ imports/ derived/   local cache, DuckDB, models
+phone app ──────────┐
+computer collector ─┼─► Google Drive (5 TB) ◄─► model computer
+browser exports ────┘   raw/ imports/ derived/   local cache, DuckDB, models
 ```
 
-1. **Each device writes to its own local files first,** one file for each day and source.
-   Audio and photos are separate files, and an event points to each file. Recording continues
-   without a network.
-2. **Each device encrypts the files before upload,** with rclone in crypt mode. The key stays on
-   my devices. Google sees only encrypted files.
-3. **Each device uploads to Google Drive.** Scheduled Takeout exports also arrive in Drive, so
-   the importers find them there.
-4. **The model computer downloads what it needs,** decrypts it into a local cache, runs the
-   components, and uploads the encrypted derived data.
-5. **Raw objects are only added, never changed or deleted.**
+1. **Each app writes to its own local files first,** one file for each day and source. Audio and
+   photos are separate files, and an event points to each file. Recording continues without a
+   network.
+2. **Each app uploads its files directly to Google Drive.** Closed files are uploaded, and the
+   file of the current day is uploaded again when it changes.
+3. **Exports arrive in `imports/`.** Scheduled Takeout exports go there directly. The agent
+   saves the exports that it gets from the browser there.
+4. **The model computer downloads what it needs** into a local cache, runs the components, and
+   uploads the derived data.
+5. **Raw files are only added, never changed or deleted,** except the file of the current day.
 
-Layout in Drive:
+Layout in Drive, in the folder
+[crsphy-lifelog](https://drive.google.com/drive/folders/1g1IqPcXA8DlwPNxqoyaJpse6SdBPlTvH):
 
 ```
 raw/<device ID>/<source>/<date>/      events, audio, photos
 imports/<source>/<date>/              Takeout, Samsung Health, Timeline exports
-derived/                              output of the components, see below
+derived/                              output of the components, see section 5.3
 ```
-
-The repository points to the storage with settings: the rclone remote and the location of the
-encryption key. No setting with a secret is committed.
 
 **Backup.** Drive is not a backup. A second copy of `raw/` and `imports/` is kept in a different
 place, for example an external disk, and updated each week.
@@ -183,20 +181,42 @@ derived/catalog.parquet               all components, versions, and their status
 - **Text results stay with their numbers.** The evidence quotes of an AI evaluation are a column
   next to the score. A search index for meaning can come later, when the agent needs it.
 
-The local cache on the model computer is the working copy. Drive holds the encrypted copy. If
-the model computer changes, the cache is built again from Drive.
+The local cache on the model computer is the working copy. Drive holds the stored copy. If the
+model computer changes, the cache is built again from Drive.
 
-### 5.4 Event format
+### 5.4 Knowledge graph
+
+The pipeline has a step that builds a knowledge graph from the events. The graph lets the agent
+move from a thing to its relations, for example from coffee to all coffee events, and to the
+sleep that followed each one.
+
+- **Nodes are entities:** foods, drinks, supplements, apps, people, places, meetings, symptoms,
+  activities.
+- **Edges are relations:** a meal contains a food, a meeting is with a person, an event took place
+  at a place, an event is followed by another event within some hours.
+- **The time series stay in tables.** Each event node points to its time window. The graph
+  connects the series; it does not replace them.
+- **The ontology is dynamic.** When data does not fit the known types, the agent proposes a new
+  type or relation. Each ontology change has a version, like a component, and is applied again
+  to the old data.
+- **New events are mapped to the graph.** A local model maps each event to known nodes, for
+  example the narration "I drank three cups of water" to the node water with the amount 3 cups.
+  What it cannot map becomes an unknown node for review.
+- **Storage:** node and edge tables in Parquet, queried with DuckDB. The DuckPGQ extension adds
+  graph queries; plain joins work without it.
+
+### 5.5 Event format
 
 Each event has: start, end, device ID, source, signal, value, unit, confidence.
 
-### 5.5 Component types
+### 5.6 Component types
 
 | Type | Operation | Example |
 |---|---|---|
 | Measurement | A fixed formula in a script | screen time after 22:00 |
 | AI interpretation | A model reads meaning | presence in a meeting |
 | Daily state | Combines components into one record for each day | the daily state in section 7 |
+| Graph mapping | A model maps events to nodes and edges | narration to food, amount, and time |
 
 For each AI result, the system records the model and the prompt. A change of the model can
 change the scores. Without this record, a change of the model looks like a change in me. When
@@ -211,11 +231,12 @@ value that can change without notice.
 | Source | Phase | How | Raw data | Derived parameters |
 |---|---|---|---|---|
 | Phone usage | 1 | Phone app | App in front, screen on and off, unlocks, notifications, call state | screen time per day, screen time after 22:00, last screen-off before sleep, night pickups, time per app category, video time at night |
+| Device state | 1 | Phone app, computer collector | Battery level and charging, network type, screen on and off, sleep and wake, last input time | active time per device, idle periods, time on charge, time offline |
 | Computer usage | 1 | Computer collector | Active app and window, keyboard and mouse activity, idle periods, microphone in use, keyboard layout, quantity of visible text | active time, deep-work minutes, longest focus block, switch rate, typing speed, correction rate, writing speed, pauses in writing, reading speed, work start and end, activity type *(AI)* |
 | Watch | 1 | Samsung Health, Health Connect, phone app | Heart rate, sleep sessions, steps, exercise, blood oxygen, skin temperature | sleep duration, sleep start and end, sleep regularity, resting heart rate, steps, exercise minutes, sleep stages *(vendor)*, heart rate variability *(vendor)* |
 | Meetings | 1 | Meeting recorder, local transcription | Audio of all speakers, transcript with speaker and time, context: meeting type, language, number of speakers, my role | speech rate, pause length, filler rate, talk share, conversation evaluation *(AI)*, change across 15-minute segments |
-| Food and intakes | 1 | Phone app, photo and one tap | Meal photo with time, taps for caffeine, alcohol, supplements, water | foods and ingredients *(AI)*, rough portion *(AI)*, meal times, eating window, caffeine after 14:00, alcohol units, supplements taken |
-| Self reports | 1 | Phone app, one tap | Symptoms (headache, stomach problems, low energy), mood, energy, "Was I sharp?" after a meeting | symptom days, mood level, energy level, reference for the AI scores |
+| Food and intakes | 1 | Phone app, narration, photo, or tap | Spoken report ("I drank three cups of water"), meal photo with time, taps | foods and ingredients *(AI)*, rough portion *(AI)*, meal times, eating window, caffeine after 14:00, alcohol units, supplements taken |
+| Self reports | 1 | Phone app, narration or tap | Symptoms (headache, stomach problems, low energy), mood, energy, "Was I sharp?" after a meeting | symptom days, mood level, energy level, reference for the AI scores |
 | Face photo | 1 | Phone app, 1 each day | One photo of my face each day, same time, same place, same light | tired look *(AI)*, dark areas below the eyes *(AI)*, swelling of the face *(AI)*, skin colour *(AI)*, skin condition *(AI)* |
 | History exports | 1 | Importers, one time, then each month | Google Takeout (YouTube history, location history), Samsung Health export, calendar | night video time in past years, sleep baseline in past years, meeting load per day, time away from home |
 | Blood test | 1 | Laboratory, manual entry, 2 each year | Laboratory values, for example vitamin D, B12, ferritin, glucose, thyroid | values out of range, change from the last test, reference for supplements |
@@ -266,6 +287,18 @@ call. A parallel activity must not cause a negative result. Thus:
    type, language, and keyboard.
 5. **The daily value is the median of many windows,** not a single value.
 6. **Pasted text, autocompletion, and code are separate** from typed prose.
+
+### 6.3 Narration
+
+To find an item in a list of hundreds of items is slow. Thus the main input in the phone app is
+narration: I say what I did, ate, drank, or felt, for example "I drank three cups of water".
+
+1. The phone app records the narration as audio, with the time.
+2. A local model makes the transcript.
+3. The graph mapping step converts the transcript to events with type, amount, and time, and
+   maps them to known nodes or to unknown nodes for review (section 5.4).
+
+The audio stays in `raw/`. Thus a better mapping runs again on old narration.
 
 ## 7. The daily state
 
@@ -333,7 +366,7 @@ the expected result after the change.
 1. Start the collectors that cost no effort: phone, computer, watch, meetings.
 2. Import the history: Google Takeout, Samsung Health export, calendar.
 3. Do a blood test.
-4. Build the phone app for food photos, the face photo, and one-tap entries.
+4. Build the phone app for narration, food photos, the face photo, and taps.
 5. Build the daily state and the weekly report.
 6. Answer the first question from start to end:
    **Does phone use at night change my sleep, and my focus on the next day?**
